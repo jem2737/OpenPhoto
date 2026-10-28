@@ -3,6 +3,9 @@
 venv/
 env/
 
+# Files
+*.json
+
 # Photos
 *.[jJ][pP][gG]
 *.[jJ][pP][eE][gG]
