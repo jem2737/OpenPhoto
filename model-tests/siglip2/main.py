@@ -16,12 +16,12 @@ model.eval()
 processor = AutoProcessor.from_pretrained(model_name)
 
 #image = Image.open("IMG_5362.HEIC").convert("RGB")
-image = Image.open("test.png").convert("RGB")
+image = Image.open("IMG_1671.heic").convert("RGB")
 
 queries = [
     "dog",
     "cat",
-    "beach",
+    "person in a boat",
     "umbrella",
     "person",
 ]

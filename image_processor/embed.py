@@ -1,0 +1,1 @@
+#def embed(... , ...)function to take a photo path and returns an embedding vector
