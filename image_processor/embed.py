@@ -2,9 +2,6 @@ import torch
 from PIL import Image
 from pillow_heif import register_heif_opener
 from transformers import AutoModel, AutoProcessor
-import itertools
-def batcher(path_list):
-    return itertools.batched(path_list)
 
 def embed(img_batch):
     register_heif_opener()
@@ -23,7 +20,7 @@ def embed(img_batch):
     images=images,
     return_tensors="pt"
     ).to(device)
-    
+
     ## we need to try to do this with GPU batching
     with torch.inference_mode():
         image_features = model.get_image_features(**image_inputs).pooler_output

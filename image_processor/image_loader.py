@@ -1,5 +1,10 @@
 from pathlib import Path
+import itertools
 CHUNK_SIZE = 8
+
+def batcher(path_list):
+    return itertools.batched(path_list,CHUNK_SIZE)
+
 def load_images(target_dir):
     dir = Path(target_dir)
     # Expand this tuple to include any rare formats you might have
