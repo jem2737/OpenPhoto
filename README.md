@@ -11,8 +11,7 @@ the similarity search inside the same database file.
 |---|---|
 | `image_processor/` | Finds images and embeds them with SigLIP2 (the ML side) |
 | `database/` | SQLite + sqlite-vec storage, similarity search, labels/classification |
-| `main.py` | Command line |
-| `tests/` | `pytest` tests for the database |
+| `main.py` | Pipeline: scan photos → model → store embeddings → classify |
 
 ## Database
 
@@ -21,61 +20,41 @@ the similarity search inside the same database file.
 - `photo_vec`: sqlite-vec table of `float[768]` embeddings (cosine distance), keyed by photo id.
 - `labels`: classification labels (name, text prompt, and the prompt's text embedding
   from the model). A set of common labels (dog, beach, receipt, ...) is seeded.
-- `photo_labels`: each photo's cosine score against each label, written by `classify`.
+- `photo_labels`: each photo's cosine score against each label, written by `classify()`.
 - `meta`: model name and embedding size. A database refuses to open with a different
   model, so vectors from two models never get mixed.
 
-## Command line
+## How model output gets into the database
 
-```bash
-python main.py scan /home/open-photo/Photos   # record photos (new/changed only); embeddings empty
-python main.py stats                          # totals, how many still need embeddings
-python main.py pending                        # photos waiting for the model
-python main.py similar 42                     # photos most like #42 (id or path)
-python main.py labels list | add NAME [--prompt TEXT] | remove NAME
-python main.py classify                       # score embedded photos against labels
-python main.py tagged dog --min 0.1           # photos for a label, best first
-python main.py show 42                        # one photo's details + top labels
-python main.py prune                          # forget photos whose files were deleted
-```
-
-Add `--json` to any command for machine-readable output, and `--db PATH` (or `OPENPHOTO_DB`)
-to choose the database file.
-
-## Connecting the model
-
-The database doesn't run the model. The ML code hands its output to `PhotoDB`:
+`main.py` runs the pipeline:
 
 ```python
-from database.photo_db import PhotoDB
-
 with PhotoDB() as db:
-    for batch in db.pending_batches(8):              # [(photo_id, path), ...]
-        vectors = ...                                # model output, one vector per path
-        db.add_embeddings({path: v for (_, path), v in zip(batch, vectors)})
-
-    for label in db.labels_missing_embeddings():     # text embeddings for classification
-        db.set_label_embedding(label.name, ...)      # model's text embedding of label.prompt
-    db.classify()
-
-    db.search_vector(query_vector, k=20)             # any image/text embedding -> photos
+    db.scan_folder(PHOTO_DIR)                    # record photos; embeddings empty
+    for batch in db.pending_batches(CHUNK_SIZE): # [(photo_id, path), ...] still needing embeddings
+        db.add_embeddings(embed([p for _, p in batch]))   # {path: vector} from the model
+    db.classify()                                # score photos against labels
 ```
 
-`add_embeddings` takes `{path or photo_id: vector}`, the same shape `image_processor.embed`
-returns. Vectors can be numpy arrays, torch tensors (GPU and fp16 are fine) or lists. They
-are L2-normalised and stored as float32.
+Re-running only processes new or changed photos. `add_embeddings` takes `{path or photo_id: vector}`.
+Vectors can be numpy arrays, torch tensors (GPU and fp16 are fine) or lists. They are
+L2-normalised and stored as float32.
+
+Other `PhotoDB` methods:
+- `similar(photo, k)` and `search_vector(vector, k)`: similarity search.
+- `set_label_embedding(name, vector)`: stores a label prompt's text embedding.
+- `tagged(label)` and `photo_labels(photo)`: classification results.
+- `pending()`, `stats()` and `prune()`.
 
 ## Install
 
 ```bash
-pip install -r requirements-dev.txt
-pytest
+pip install -r requirements.txt
 ```
 
 On a Jetson, install PyTorch from NVIDIA's JetPack wheels first, not from PyPI. The
 requirements file skips torch on linux/aarch64 for that reason. sqlite-vec needs a Python
-whose `sqlite3` allows extension loading. Ubuntu's system Python and python.org/Homebrew
-builds do; some pyenv builds don't.
+whose `sqlite3` allows extension loading. Ubuntu's system Python does.
 
 Settings (environment variables): `OPENPHOTO_DB`, `OPENPHOTO_MODEL`, `OPENPHOTO_EMBED_DIM`
 (default 768 for `google/siglip2-base-patch16-224`), `OPENPHOTO_LABEL_THRESHOLD` (only store

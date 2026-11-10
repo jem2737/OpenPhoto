@@ -1,6 +1,7 @@
-"""PhotoDB: the one object the CLI and the ML code use to talk to the database.
+"""PhotoDB: how the ML pipeline stores its output in the database.
 
-The model is not called from here. The database just stores what the model produces:
+The model is not called from here. The database just stores what the model produces
+(see main.py for the pipeline):
 
     from database.photo_db import PhotoDB
 
@@ -26,9 +27,9 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, Mapping, Optional, Union
+from typing import Iterator, Mapping, Optional, Union
 
 import numpy as np
 
@@ -48,9 +49,6 @@ class Hit:
     score: float
     taken_at: Optional[str] = None
 
-    def to_dict(self):
-        return asdict(self)
-
 
 @dataclass
 class ScanResult:
@@ -59,9 +57,6 @@ class ScanResult:
     unchanged: int = 0
     failed: int = 0
     failed_paths: list[str] = field(default_factory=list)
-
-    def to_dict(self):
-        return asdict(self)
 
 
 def to_vector(vec, dim: Optional[int] = None) -> np.ndarray:
@@ -102,8 +97,7 @@ class PhotoDB:
 
     # ------------------------------------------------------------ photos
 
-    def scan_folder(self, root: PathLike,
-                    progress: Optional[Callable[[ScanResult], None]] = None) -> ScanResult:
+    def scan_folder(self, root: PathLike) -> ScanResult:
         """Record every image under root (path, size, mtime, sha256, width/height, EXIF date).
         Unchanged files are skipped, so re-running only picks up new or edited photos.
         Edited photos lose their old embedding so the model re-processes them."""
@@ -114,7 +108,7 @@ class PhotoDB:
             raise NotADirectoryError(f"not a directory: {root}")
 
         result = ScanResult()
-        for i, p in enumerate(load_images(root), 1):
+        for p in load_images(root):
             path = Path(p).resolve()
             try:
                 st = path.stat()
@@ -133,8 +127,6 @@ class PhotoDB:
                 log.warning("could not read %s: %s", path, e)
                 result.failed += 1
                 result.failed_paths.append(str(path))
-            if progress and i % 50 == 0:
-                progress(result)
         return result
 
     def add_photo(self, path: PathLike) -> int:
