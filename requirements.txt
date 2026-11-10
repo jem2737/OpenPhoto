@@ -2,5 +2,6 @@ Pillow>=10.0,<14.0
 pillow-heif>=1.0,<2.0
 transformers>=4.49.0,<6.0.0
 numpy>=1.26,<1.28
+sqlite-vec>=0.1.6,<0.2
 
 torch; sys_platform != "linux" or platform_machine != "aarch64"
