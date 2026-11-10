@@ -1,9 +1,9 @@
 from pathlib import Path
 import itertools
-CHUNK_SIZE = 8
 
-def batcher(path_list):
-    return list(itertools.batched(path_list,CHUNK_SIZE))
+
+def batcher(path_list,chunkSize):
+    return list(itertools.batched(path_list,chunkSize))
 
 def load_images(target_dir):
     dir = Path(target_dir)
