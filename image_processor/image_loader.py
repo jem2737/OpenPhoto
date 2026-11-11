@@ -26,4 +26,7 @@ def load_images(target_dir):
         if f.is_file() and f.suffix.lower() in IMAGE_EXTENSIONS]
     return image_files
 
+def get_metadata(img_path):
+    meta_path = Path(f"{img_path}.supplemental-metadata.json")
+    
 # print(load_images("/Users/jamesmcdonald/Documents"))
