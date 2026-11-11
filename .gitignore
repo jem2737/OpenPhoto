@@ -22,3 +22,9 @@ __pycache__/
 # Environment variables
 .env
 .env.*
+
+# Databases
+*.db
+*.sql
+*.sqlite
+*.sqlite3

@@ -2,7 +2,7 @@ import torch
 from PIL import Image
 from pillow_heif import register_heif_opener
 from transformers import AutoModel, AutoProcessor
-
+#takes one batch touple from the batcher. seperate logic needed to break up the entire batch into touples
 def embed(img_batch):
     register_heif_opener()
     
