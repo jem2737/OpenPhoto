@@ -46,6 +46,21 @@ class Database:
                                 modified_at_ns INTEGER NOT NULL
                             );
 
+                            CREATE TABLE IF NOT EXISTS metadata (
+                                id INTEGER PRIMARY KEY,
+                                description TEXT NOT NULL,
+                                photo_added INTEGER NOT NULL,
+                                photo_added_UTC TEXT NOT NULL,
+                                photo_taken INTEGER NOT NULL,
+                                photo_taken_UTC TEXT NOT NULL,
+                                latitude REAL NOT NULL,
+                                longitude REAL NOT NULL,
+                                altitude REAL NOT NULL,
+                                latitudeSpan REAL NOT NULL,
+                                longitudeSpan REAL NOT NULL,
+                                deviceType TEXT 
+                            );
+
                             CREATE VIRTUAL TABLE IF NOT EXISTS photo_embeddings
                             USING vec0(
                                 embedding float[{size}] distance_metric=cosine
@@ -63,3 +78,11 @@ class Database:
     def delete_photo(self, photo_id):
         # Delete photo and associated embedding
         pass
+    
+    def add_table(self, name: str, columns: dict[str, str]) -> None:
+        column_definitions = ", ".join(f"{col} {datatype}" for col, datatype in columns.items())
+
+        with self.conn:
+            self.conn.execute(
+                f"CREATE TABLE IF NOT EXISTS {name} ({column_definitions})"
+            )
