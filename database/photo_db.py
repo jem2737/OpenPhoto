@@ -2,6 +2,7 @@ import sqlite3
 import sqlite_vec
 from pathlib import Path
 import os
+from 
 
 
 class Database:
@@ -67,8 +68,15 @@ class Database:
                             );
                               """)
 
-    def insert_photo(self, path, embedding):
-        # Store photo metadata and embedding
+    def insert_photo(self, path, embedding, fromBackup = False):
+
+        self.conn.executescript(f"""
+        INSERT INTO photos (id,path,size_bytes,modified_at_ns)
+        VALUES (?,?,?,?);
+        """), (
+            id,
+            path
+        )
         pass
 
     def search_photos(self, query_embedding, limit=10):
