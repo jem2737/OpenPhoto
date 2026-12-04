@@ -1,0 +1,37 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache and build output
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+
+# Local settings
+.env
+.env.*
+
+# Databases
+*.db
+*.db-wal
+*.db-shm
+
+# Photos
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[hH][eE][iI][cC]
+*.[hH][eE][iI][fF]
+*.[wW][eE][bB][pP]
+*.[gG][iI][fF]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[bB][mM][pP]
+*.[dD][nN][gG]
+
+# Videos
+*.[mM][pP]4
+*.[mM][oO][vV]

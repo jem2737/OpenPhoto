@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openphoto"
+version = "1.0.0"
+description = "Self-hosted photo search with a versioned HTTP API"
+requires-python = ">=3.11,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{name = "James McDonald"}, {name = "Ravi Corrie"}]
+dependencies = [
+    "Pillow>=10.0,<14.0",
+    "pillow-heif>=1.0,<2.0",
+    "transformers>=4.49.0,<6.0.0",
+    "numpy>=1.26,<1.28",
+    "sqlite-vec>=0.1.6,<0.2",
+    "tqdm>=4.66",
+    "fastapi>=0.165.1,<0.166",
+    "uvicorn>=0.55.0,<0.56",
+    "torch",
+]
+
+[project.scripts]
+openphoto = "openphoto.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/jem2737/OpenPhoto"
+
+[tool.setuptools.packages.find]
+include = ["openphoto*"]
