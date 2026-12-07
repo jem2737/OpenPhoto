@@ -26,9 +26,11 @@ from openphoto import OpenPhoto
 from openphoto.database.config import Config, ConfigError, default_db_path
 from openphoto.database.db import SCHEMA_VERSION
 from openphoto.database.photo_db import check_folder
+from openphoto.errors import ServiceClosed
 from openphoto.model import ModelHost
 from openphoto.netinfo import Interface, list_interfaces, server_addresses
 from openphoto.security import client_networks, key_problem
+from openphoto.setup_menu import SetupMenu
 from openphoto.settings import Settings, config_dir, load_settings, read_key, save_settings, write_key
 
 _HOME_NETWORKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")
@@ -41,7 +43,19 @@ def _ask(label: str, default: str = "") -> str:
     return input(f"{label}{hint}: ").strip() or default
 
 
-def _yes(label: str, *, default: bool = False) -> bool:
+def _field(menu, step, title, default="", *, detail="", plain_label=None):
+    if menu is not None:
+        result = menu.text(step, title, default, detail=detail)
+        if result is not None:
+            return result or default
+    return _ask(plain_label or title, default)
+
+
+def _yes(label: str, *, default: bool = False, menu=None, step="", options=("Yes", "No")) -> bool:
+    if menu is not None:
+        answer = menu.choose(step, label, options, 0 if default else 1)
+        if answer is not None:
+            return answer == 0
     while True:
         reply = _ask(f"{label} (yes/no)", "yes" if default else "no").lower()
         if reply in ("yes", "y", "no", "n"):
@@ -162,40 +176,63 @@ def setup_addresses(settings: Settings, interfaces: list[Interface] | None = Non
     return server_addresses(settings.host or "127.0.0.1", settings.port or 8000, interfaces, networks=networks)
 
 
-def _network_settings(current: Settings, interfaces: list[Interface]) -> tuple[str, int, list[str] | None]:
-    print("\nNetwork access")
-    print("  1. This machine only")
-    print("  2. Home network")
-    print("  3. Home network + Tailscale")
-    print("  4. Selected interfaces only")
+def _network_settings(current: Settings, interfaces: list[Interface], menu=None) -> tuple[str, int, list[str] | None]:
+    step = "3 of 4  ·  Network access"
+    labels = {
+        "1": "This machine only",
+        "2": "Home network",
+        "3": "Home network + Tailscale",
+        "4": "Selected interfaces only",
+    }
     modes = {"1": [], "2": list(_HOME_NETWORKS), "3": [*_HOME_NETWORKS, *_TAILSCALE_NETWORKS], "4": []}
     old_networks = current.allow_clients or []
     if current.host is not None:
-        print(f"  0. Keep current access ({current.host})")
+        labels["0"] = f"Keep current access ({current.host})"
         modes["0"] = current.allow_clients
     default_mode = "0" if current.host is not None else "1"
-    while (mode := _ask("Access mode", default_mode)) not in modes:
-        print("Choose an access mode from the list.")
+    keys = sorted(labels)
+    choice = None
+    if menu is not None:
+        choice = menu.choose(
+            step, "Who can connect to OpenPhoto?", [labels[key] for key in keys], keys.index(default_mode),
+        )
+    if choice is None:
+        print("\nNetwork access")
+        for key, label in labels.items():
+            print(f"  {key}. {label}")
+        while (mode := _ask("Access mode", default_mode)) not in modes:
+            print("Choose an access mode from the list.")
+    else:
+        mode = keys[choice]
     networks = modes[mode]
     if mode in ("2", "3", "4"):
-        print("Select extra interfaces by number, separated by commas. Enter none to clear the selection.")
         preset = set()
         for number, interface in enumerate(interfaces, start=1):
-            print(f"  {number}. {interface.name} ({interface.kind})  {' '.join(interface.addresses)}")
             non_preset = set(interface.networks) - set(networks)
             if non_preset and non_preset <= set(old_networks):
                 preset.add(number)
         if interfaces:
-            default = ",".join(str(number) for number in sorted(preset)) or "none"
-            while True:
-                answer = _ask("Interfaces", default)
-                try:
-                    selected = set() if answer.lower() == "none" else {int(number) for number in answer.split(",")}
-                except ValueError:
-                    selected = {-1}
-                if all(1 <= number <= len(interfaces) for number in selected):
-                    break
-                print("Choose interface numbers from the list, or enter none.")
+            selected = None
+            if menu is not None:
+                choices = [f"{item.name} ({item.kind})  {' '.join(item.addresses)}" for item in interfaces]
+                title = "Choose allowed interfaces" if mode == "4" else "Choose extra interfaces"
+                indexes = menu.choose(step, title, choices, checked={number - 1 for number in preset})
+                if indexes is not None:
+                    selected = {index + 1 for index in indexes}
+            if selected is None:
+                print("Select extra interfaces by number, separated by commas. Enter none to clear the selection.")
+                for number, interface in enumerate(interfaces, start=1):
+                    print(f"  {number}. {interface.name} ({interface.kind})  {' '.join(interface.addresses)}")
+                default = ",".join(str(number) for number in sorted(preset)) or "none"
+                while True:
+                    answer = _ask("Interfaces", default)
+                    try:
+                        selected = set() if answer.lower() == "none" else {int(number) for number in answer.split(",")}
+                    except ValueError:
+                        selected = {-1}
+                    if all(1 <= number <= len(interfaces) for number in selected):
+                        break
+                    print("Choose interface numbers from the list, or enter none.")
             for number in sorted(selected):
                 interface = interfaces[number - 1]
                 networks.extend(interface.networks)
@@ -203,13 +240,15 @@ def _network_settings(current: Settings, interfaces: list[Interface]) -> tuple[s
                     networks.extend(_TAILSCALE_NETWORKS)
         if mode == "4" and not networks:
             print("No client networks selected. Using this machine only.")
+    detail = "Use the default port unless another service is already using it."
     while True:
-        value = _ask("Port", str(current.port or 8000))
+        value = _field(menu, step, "Port", str(current.port or 8000), detail=detail)
         if value.isascii() and value.isdecimal() and len(value) <= 5 and 1 <= int(value) <= 65535:
             if mode == "0":
                 return current.host, int(value), networks
             return ("0.0.0.0" if networks else "127.0.0.1"), int(value), list(dict.fromkeys(networks))
-        print("Enter a port between 1 and 65535.")
+        detail = "Enter a port between 1 and 65535."
+        print(detail)
 
 
 def _cors_origin(value: str) -> str:
@@ -236,21 +275,26 @@ def _cors_origin(value: str) -> str:
     raise ValueError("enter an HTTP or HTTPS front-end origin, without a path")
 
 
-def _ui_settings(current: Settings) -> tuple[bool, list[str] | None]:
-    web_ui = _yes("Use the built-in web interface", default=current.web_ui is not False)
+def _ui_settings(current: Settings, menu=None) -> tuple[bool, list[str] | None]:
+    step = "4 of 4  ·  Web interface"
+    web_ui = _yes("Use the built-in web interface", default=current.web_ui is not False,
+                  menu=menu, step=step, options=("Use the OpenPhoto web app", "Use a custom front end"))
     if web_ui:
         return True, None if current.web_ui is False else current.cors_origins
+    detail = "Separate multiple origins with commas."
     while True:
-        value = _ask("Front-end origins separated by commas", ", ".join(current.cors_origins or []))
+        value = _field(menu, step, "Front-end origins separated by commas",
+                       ", ".join(current.cors_origins or []), detail=detail)
         try:
             origins = list(dict.fromkeys(_cors_origin(origin.strip()) for origin in value.split(",")))
         except ValueError as exc:
-            print(str(exc))
+            detail = str(exc)
+            print(detail)
             continue
         return False, origins
 
 
-def _linger(username: str) -> None:
+def _linger(username: str, menu=None) -> None:
     try:
         active = subprocess.run(
             ["loginctl", "show-user", username, "--property=Linger", "--value"],
@@ -260,7 +304,7 @@ def _linger(username: str) -> None:
         active = None
     if active is not None and active.returncode == 0 and active.stdout.strip() == "yes":
         print("Start at boot is already enabled for this user.")
-    elif _yes("Start OpenPhoto at boot"):
+    elif _yes("Start OpenPhoto at boot", menu=menu, step="1 of 4  ·  Photo storage"):
         _sudo("loginctl", "enable-linger", username)
 
 
@@ -291,11 +335,51 @@ def _print_import_progress(done: int, total: int) -> None:
         print(f"Import: checked {done}/{total} photos.", flush=True)
 
 
-def _copy_initial_photos(app: OpenPhoto, source: Path):
-    summary = app.import_folder(source, on_progress=_print_import_progress)
-    if summary.copied:
-        app.request_embedding()
-    return summary
+def _copy_initial_photos(app: OpenPhoto, source: Path, menu=None):
+    def progress(done, total):
+        if menu is None or menu.plain:
+            _print_import_progress(done, total)
+        else:
+            menu.progress = f"Importing photos  ·  {done:,} / {total:,} checked"
+
+    return app.import_folder(source, on_progress=progress)
+
+
+def _embedding_progress(done: int, total: int, failed: int) -> str:
+    width = 12
+    filled = done * width // total if total else 0
+    bar = "#" * filled + "-" * (width - filled)
+    failures = f" ({failed:,} failed)" if failed else ""
+    return f"Embedding [{bar}] {done:,}/{total:,} photos{failures}"
+
+
+def _embed_initial_photos(app: OpenPhoto, copy, menu=None) -> None:
+    if not copy.result().copied:
+        return
+
+    def report(message):
+        if menu is None or menu.plain:
+            print(message, flush=True)
+        else:
+            menu.progress = message
+
+    last_percent = -5
+
+    def progress(event):
+        nonlocal last_percent
+        percent = event.done * 100 // event.total if event.total else 100
+        if (menu is not None and not menu.plain) or percent >= last_percent + 5 or event.done == event.total:
+            report(_embedding_progress(event.done, event.total, event.failed))
+            last_percent = percent
+
+    report("Preparing to embed imported photos…")
+    try:
+        app.embed_pending(on_progress=progress)
+    except ServiceClosed:
+        # Setup stopped the local job to release the database before the service starts.
+        pass
+    except Exception:
+        report("Local embedding stopped. OpenPhoto will retry from the service.")
 
 
 def _key_for_setup() -> tuple[str, bool]:
@@ -324,10 +408,15 @@ def _watch_index(settings: Settings, key: str, status: dict) -> bool:
     if job.get("state") != "running":
         job = request(settings, key, "/index", method="POST", body={"folder": str(settings.storage)})
     print("Indexing continues in the OpenPhoto service.")
+    previous = None
+    interactive = sys.stdout.isatty()
     try:
         while job.get("state") == "running":
-            if progress := job.get("progress"):
-                print(f"Indexing: {progress['done']}/{progress['total']} photos", end="\r", flush=True)
+            progress = job.get("progress")
+            if progress and progress != previous:
+                print(_embedding_progress(progress["done"], progress["total"], progress["failed"]),
+                      end="\r" if interactive else "\n", flush=True)
+                previous = progress
             time.sleep(1)
             try:
                 job = request(settings, key, "/index/status")
@@ -337,13 +426,18 @@ def _watch_index(settings: Settings, key: str, status: dict) -> bool:
     except KeyboardInterrupt:
         print("\nIndexing is still running. Use openphoto status to check progress.")
         return False
+    if interactive and previous is not None:
+        print()
+    final_progress = job.get("progress")
+    if job.get("state") == "done" and final_progress and final_progress != previous:
+        print(_embedding_progress(final_progress["done"], final_progress["total"], final_progress["failed"]))
     if job.get("state") == "failed":
         raise ConfigError("The service could not finish indexing. See openphoto logs and retry from Check library.")
     print(f"Indexing: {job.get('state', 'unknown')}.")
     return job.get("state") == "done"
 
 
-def _run_setup(folder: Path) -> int:
+def _run_setup(folder: Path, menu=None) -> int:
     from openphoto.setup_client import wait_ready
     from openphoto.system_service import install_service, service_command, stop_if_running
 
@@ -362,7 +456,10 @@ def _run_setup(folder: Path) -> int:
     try:
         with closing(ModelHost(cfg)) as model:
             _check_machine(cfg, model, first_setup=not configured)
-            storage = _absolute_directory(_ask("Photo storage folder", str(current.storage or _DEFAULT_STORAGE)))
+            storage = _absolute_directory(_field(
+                menu, "1 of 4  ·  Photo storage", "Photo storage folder", str(current.storage or _DEFAULT_STORAGE),
+                detail="OpenPhoto stores managed photos here.",
+            ))
             if configured or recovering:
                 _require_current_schema(db_path)
                 if current.storage != storage:
@@ -371,8 +468,15 @@ def _run_setup(folder: Path) -> int:
             _ensure_storage(storage, account.pw_name, group)
             free_gib = shutil.disk_usage(storage).free / 1024**3
             print(f"Photo storage: {free_gib:.1f} GiB free")
-            _linger(account.pw_name)
-            source = _ask("Optional starter photo folder, or Enter to start without importing")
+            if menu is None:
+                _linger(account.pw_name)
+            else:
+                _linger(account.pw_name, menu)
+            source = _field(
+                menu, "2 of 4  ·  Import", "Import an existing photo folder",
+                detail="OpenPhoto copies your photos. Leave this blank to start with an empty library.",
+                plain_label="Optional starter photo folder, or Enter to start without importing",
+            )
             source = check_folder(source) if source else None
             if source is not None and source.is_relative_to(storage):
                 raise ConfigError("choose a starter folder outside the photo storage folder")
@@ -398,25 +502,28 @@ def _run_setup(folder: Path) -> int:
                     os.close(marker_fd)
                     _sync_directory(folder)
                     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="openphoto-setup-import")
-                    copy = worker.submit(_copy_initial_photos, app, source)
+                    copy = worker.submit(_copy_initial_photos, app, source, menu)
+                    worker.submit(_embed_initial_photos, app, copy, menu)
 
                 interfaces = list_interfaces()
-                host, port, allow_clients = _network_settings(current, interfaces)
-                web_ui, cors_origins = _ui_settings(current)
+                host, port, allow_clients = _network_settings(current, interfaces, menu)
+                web_ui, cors_origins = _ui_settings(current, menu)
                 key, generated = _key_for_setup()
                 settings = replace(current, db=db_path, storage=storage, host=host, port=port,
                                    allow_clients=allow_clients, web_ui=web_ui, cors_origins=cors_origins)
                 if copy is not None:
+                    if menu is not None and not copy.done():
+                        print("Waiting for the photo import to finish…", flush=True)
                     summary = copy.result()  # Finish copying originals before handing off the database.
                     print(f"Imported {summary.copied} photos. Skipped or failed: {summary.found - summary.copied}.")
             finally:
                 try:
                     if app is not None:
-                        # Signals cancellation to both jobs and joins the embedding worker.
+                        # Signal cancellation to the local copy and embedding jobs.
                         app.close()
                 finally:
                     if worker is not None:
-                        # Copying has its own connection, so wait for that worker as well.
+                        # Both jobs must release their database connections before the service starts.
                         worker.shutdown(wait=True)
 
         if generated:
@@ -450,7 +557,8 @@ def run_setup() -> int:
         _check_overrides()
         folder = config_dir()
         with setup_lock(folder):
-            return _run_setup(folder)
+            menu = SetupMenu() if SetupMenu.supported() else None
+            return _run_setup(folder, menu)
     except (EOFError, KeyboardInterrupt):
         print("\nSetup cancelled.", file=sys.stderr)
         return 1
