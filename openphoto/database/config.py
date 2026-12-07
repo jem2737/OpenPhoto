@@ -84,6 +84,13 @@ def _env_db_path() -> Path:
     return default_db_path() if override is None else Path(override).expanduser()
 
 
+def _env_storage_dir() -> Optional[Path]:
+    path = _opt_path(_env("STORAGE", None))
+    if path is not None and not path.is_absolute():
+        raise ConfigError("OPENPHOTO_STORAGE must be an absolute path")
+    return path
+
+
 @dataclass
 class Config:
     db_path: Path = field(default_factory=_env_db_path)
@@ -108,6 +115,8 @@ class Config:
     allowed_roots: list[str | Path] = field(
         default_factory=lambda: _env("ROOTS", "").split(os.pathsep)
     )
+    storage_dir: Optional[Path] = field(default_factory=_env_storage_dir)
+    upload_max_mb: int = field(default_factory=lambda: _env_int("UPLOAD_MAX_MB", "200", 1))
 
     def __post_init__(self) -> None:
         self.allowed_roots = [Path(root) for root in self.allowed_roots if str(root).strip()]

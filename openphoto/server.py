@@ -8,6 +8,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
+from html import escape
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -15,9 +16,9 @@ from threading import Lock
 from time import perf_counter
 from typing import Annotated, Callable
 
-from fastapi import APIRouter, Depends, FastAPI, Path as PathParameter, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPBearer
 from PIL import Image, ImageOps
@@ -28,6 +29,8 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
+    __version__,
+    AlbumNotFound,
     FolderNotAllowed,
     IndexBusy,
     InvalidArgument,
@@ -35,42 +38,75 @@ from . import (
     NotEmbedded,
     OpenPhoto,
     OpenPhotoError,
+    PhotoInTrash,
     PhotoNotFound,
     SchemaMismatch,
 )
-from .errors import UnreadableImage
-from .security import api_key, bearer_matches, is_loopback, key_problem
+from .errors import (
+    FileTooLarge, KeyNotChangeable, NotEnoughSpace, NotInTrash, SettingLocked, SettingsUnreadable, SettingsWriteFailed,
+    StorageNotConfigured, UnreadableImage, UnsupportedFile,
+)
+from .routes_library import PhotoId, _SQLITE_MAX_ID, _SQLITE_MIN_ID, _integer_id, build_library_router
+from .security import api_key, bearer_matches, client_allowed, client_networks, is_loopback, key_problem
+from .settings import current_trash_days
+from .webui import UI_HEADERS, WEB_DIR, mount_web_ui, route_path
 
 log = logging.getLogger(__name__)
 
 register_heif_opener()
 
 API_PREFIX = "/api/v1"
+_SWAGGER_CDN = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0"
+_SWAGGER_JS_SRI = "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"
+_SWAGGER_CSS_SRI = "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"
+_DOCS_CSP = (
+    f"default-src 'none'; script-src 'self' {_SWAGGER_CDN}/swagger-ui-bundle.js; "
+    f"style-src 'self' {_SWAGGER_CDN}/swagger-ui.css 'unsafe-inline'; img-src 'self' data:; "
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
+
+_DOCS_INIT = """
+window.addEventListener("DOMContentLoaded", () => {
+    const target = document.getElementById("swagger-ui");
+    SwaggerUIBundle({
+        url: target.dataset.openapiUrl,
+        dom_id: "#swagger-ui",
+        layout: "BaseLayout",
+        deepLinking: true,
+        showExtensions: true,
+        showCommonExtensions: true,
+        validatorUrl: null,
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+    });
+});
+"""
 
 _ERRORS = {
     InvalidFolder: (400, "invalid_folder"),
     FolderNotAllowed: (403, "folder_not_allowed"),
     PhotoNotFound: (404, "photo_not_found"),
+    AlbumNotFound: (404, "album_not_found"),
     NotEmbedded: (409, "not_embedded"),
+    PhotoInTrash: (409, "photo_in_trash"),
+    NotInTrash: (409, "not_in_trash"),
+    StorageNotConfigured: (409, "storage_not_configured"),
+    SettingLocked: (409, "setting_locked"),
+    KeyNotChangeable: (409, "key_not_configured"),
     IndexBusy: (409, "index_busy"),
     InvalidArgument: (422, "invalid_request"),
     UnreadableImage: (422, "unreadable_image"),
+    UnsupportedFile: (422, "unsupported_file"),
+    FileTooLarge: (413, "file_too_large"),
+    NotEnoughSpace: (507, "not_enough_space"),
     SchemaMismatch: (500, "schema_mismatch"),
+    SettingsUnreadable: (500, "settings_unreadable"),
+    SettingsWriteFailed: (500, "settings_write_failed"),
 }
-_SQLITE_MIN_ID = -(2**63)
-_SQLITE_MAX_ID = 2**63 - 1
 _DISK_SIZES = {256, 1600}
 _MEMORY_CACHE_BYTES = 32 * 1024 * 1024
 _DISK_CACHE_WRITE_LOCK = Lock()
 
 
-def _integer_id(value):
-    if isinstance(value, str) and not re.fullmatch(r"-?[0-9]+", value):
-        raise ValueError("photo id must be an integer")
-    return value
-
-
-PhotoId = Annotated[int, BeforeValidator(_integer_id), PathParameter(ge=_SQLITE_MIN_ID, le=_SQLITE_MAX_ID)]
 PhotoRef = Annotated[int, BeforeValidator(_integer_id), Query(ge=_SQLITE_MIN_ID, le=_SQLITE_MAX_ID)]
 HitCount = Annotated[int, Query(ge=1, le=200)]
 _hit_count = TypeAdapter(HitCount)
@@ -104,12 +140,17 @@ def _handle_error(_request: Request, exc: Exception) -> JSONResponse:
     else:
         for error, (status, code) in _ERRORS.items():
             if isinstance(exc, error):
+                code = getattr(exc, "code", None) or code
                 message = str(exc)
                 break
         else:
             log.error("OpenPhoto request failed", exc_info=exc)
             status, code, message = 500, "internal", "internal server error"
-    return _error_response(status, code, message, headers)
+    response = _error_response(status, code, message, headers)
+    # The server error handler can run outside the UI headers middleware.
+    if status >= 500 and not route_path(_request.scope).startswith("/api/"):
+        response.headers.update(UI_HEADERS)
+    return response
 
 
 def _page(
@@ -186,10 +227,12 @@ def _disk_thumbnail(cache_dir: Path, path: Path, size: int, photo_id: int, mtime
 def create_app(
     service_factory: Callable[[], OpenPhoto] = OpenPhoto, *,
     testing: bool = False,
+    purge_interval: float = 3600,
 ) -> FastAPI:
     key = api_key()
     if key is not None and (problem := key_problem(key)):
         log.warning("OPENPHOTO_API_KEY %s", problem)
+    networks = client_networks(os.environ.get("OPENPHOTO_ALLOW_CLIENTS", ""))
     thumbnail_cache_lock = Lock()
 
     @asynccontextmanager
@@ -207,31 +250,59 @@ def create_app(
             app.state.schema_error = str(exc)
             yield
             return
+
+        async def purge_once():
+            try:
+                await asyncio.to_thread(service.purge_trash, current_trash_days(), app.state.thumbnail_cache_dir)
+            except Exception as exc:
+                log.warning("Trash purge failed (%s)", type(exc).__name__)
+
+        async def purge_loop():
+            if service._cfg.storage_dir is None:
+                log.info("Trash purge skipped because photo storage is not configured")
+                return
+            while True:
+                run = asyncio.create_task(purge_once())
+                try:
+                    await asyncio.shield(run)
+                except asyncio.CancelledError:
+                    # Cancelling to_thread does not stop the worker. Let its transaction finish.
+                    await run
+                    raise
+                await asyncio.sleep(purge_interval)
+
+        purge_task = None
         try:
             if not service.has_allowed_roots:
                 log.warning("OPENPHOTO_ROOTS is unset or empty. HTTP indexing and folder browsing are disabled.")
             if os.environ.get("OPENPHOTO_WARM_UP") == "1":
                 service.start_warm_up()
+            purge_task = asyncio.create_task(purge_loop())
             yield
         finally:
+            if purge_task is not None:
+                purge_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await purge_task
             await asyncio.to_thread(service.close)
 
     app = FastAPI(
         title="OpenPhoto",
-        version="1.0.0",
+        version=__version__,
         openapi_url=f"{API_PREFIX}/openapi.json",
-        docs_url=f"{API_PREFIX}/docs",
+        docs_url=None,
         swagger_ui_oauth2_redirect_url=None,
         redoc_url=None,
         lifespan=lifespan,
     )
+    app.state.client_networks = networks
     # Middleware added later runs first, so the client-address and Host checks cover preflight too.
     origins = _exact_values("OPENPHOTO_CORS_ORIGINS")
     if origins:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_methods=["GET", "POST"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "If-None-Match"],
             expose_headers=["ETag", "Content-Disposition"],
         )
@@ -256,8 +327,19 @@ def create_app(
                 "remote access is disabled: set OPENPHOTO_API_KEY to allow other machines",
             )
 
+    if networks:
+        @app.middleware("http")
+        async def allowed_client(request: Request, call_next):
+            client = request.client
+            if client is not None and client_allowed(client.host, networks):
+                return await call_next(request)
+            return _error_response(403, "client_not_allowed", "This network is not allowed.")
+
     for error in (OpenPhotoError, RequestValidationError, HTTPException, Exception):
         app.add_exception_handler(error, _handle_error)
+
+    # POST /key replaces the live key. A server started without a key stays local-only.
+    app.state.api_key = key
 
     class KeyProtectedRoute(APIRoute):
         def get_route_handler(self):
@@ -267,7 +349,7 @@ def create_app(
 
             # FastAPI parses the request body before resolving dependencies.
             async def check_key(request: Request) -> Response:
-                if not bearer_matches(request.headers.get("Authorization"), key):
+                if not bearer_matches(request.headers.get("Authorization"), app.state.api_key):
                     raise HTTPException(401, "valid Bearer access key required", headers={"WWW-Authenticate": "Bearer"})
                 return await handle(request)
 
@@ -289,6 +371,32 @@ def create_app(
     @app.get(f"{API_PREFIX}/health")
     def health(photos: Photos):
         return {"ok": True, "model": photos.model_state}
+
+    @app.get(f"{API_PREFIX}/docs", include_in_schema=False)
+    def docs(request: Request) -> HTMLResponse:
+        prefix = escape(request.scope.get("root_path", "").rstrip("/") + API_PREFIX)
+        return HTMLResponse(f"""<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OpenPhoto - Swagger UI</title>
+    <script src="{prefix}/docs/init.js"></script>
+    <script defer src="{_SWAGGER_CDN}/swagger-ui-bundle.js" integrity="{_SWAGGER_JS_SRI}" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="{_SWAGGER_CDN}/swagger-ui.css" integrity="{_SWAGGER_CSS_SRI}" crossorigin="anonymous">
+    <link rel="icon" href="data:,">
+</head>
+<body>
+    <div id="swagger-ui" data-openapi-url="{prefix}/openapi.json"></div>
+</body>
+</html>
+""", headers={"Content-Security-Policy": _DOCS_CSP})
+
+    docs_script = (WEB_DIR / "js" / "boot.js").read_text(encoding="utf-8") + _DOCS_INIT
+
+    @app.get(f"{API_PREFIX}/docs/init.js", include_in_schema=False)
+    def docs_init() -> Response:
+        return Response(docs_script, media_type="text/javascript")
 
     @router.post("/warm-up", status_code=202)
     def warm_up(photos: Photos):
@@ -370,7 +478,9 @@ def create_app(
     def folders(photos: Photos, path: Annotated[str | None, Query(min_length=1)] = None):
         return photos.folder_browser(path)
 
+    build_library_router(router, Photos, app)
     app.include_router(router)
+    mount_web_ui(app)
     return app
 
 

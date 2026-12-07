@@ -30,14 +30,17 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, Mapping, Optional, Sequence, Union
+from typing import Callable, Iterator, Literal, Mapping, Optional, Sequence, Union
 
 import numpy as np
 
-from openphoto.database import db as _db, repository as repo
+from openphoto.database import db as _db, library_repo, repository as repo
 from openphoto.database.config import Config
-from openphoto.database.metadata import find_takeout_sidecar, parse_takeout_sidecar, photo_record
-from openphoto.errors import FolderNotAllowed, InvalidFolder, NotEmbedded, PhotoNotFound, ServiceClosed
+from openphoto.database.metadata import (
+    TakeoutMetadata, file_sha256, find_takeout_sidecar, image_info, parse_takeout_sidecar, photo_record,
+)
+from openphoto.errors import FolderNotAllowed, InvalidFolder, NotEmbedded, PhotoInTrash, PhotoNotFound, ServiceClosed
+from openphoto.library import photo_extras
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +55,7 @@ class Hit:
     taken_at: Optional[str] = None
     width: Optional[int] = None
     height: Optional[int] = None
+    favorite: bool = False
 
 
 @dataclass
@@ -63,6 +67,7 @@ class ScanResult:
     failed_paths: list[str] = field(default_factory=list)
     with_metadata: int = 0   # new or changed photos whose Takeout sidecar was found and parsed
     duplicates: int = 0      # new or changed photos that are byte-identical copies of another photo
+    in_trash: int = 0
 
 
 def to_vector(vec, dim: Optional[int] = None) -> np.ndarray:
@@ -129,6 +134,20 @@ class PhotoDB:
     def _vec(self, v) -> np.ndarray:
         return to_vector(v, self.cfg.embedding_dim)
 
+    # ------------------------------------------------------------ activity
+
+    def add_activity(self, kind: str, summary: str, detail: Optional[dict] = None) -> int:
+        with self.conn:
+            return repo.add_activity(self.conn, kind, summary, detail)
+
+    def update_activity(self, activity_id: int, summary: str, detail: Optional[dict]) -> bool:
+        with self.conn:
+            return repo.update_activity(self.conn, activity_id, summary, detail)
+
+    def recent_activity(self, limit: int = 20) -> list[dict]:
+        with self.conn:
+            return repo.recent_activity(self.conn, limit)
+
     # ------------------------------------------------------------ photos
 
     def _mark_duplicate(self, rec: repo.PhotoRecord) -> repo.PhotoRecord:
@@ -177,14 +196,22 @@ class PhotoDB:
                 if repo.is_unchanged(self.conn, str(path), st.st_size, st.st_mtime):
                     result.unchanged += 1
                 else:
-                    rec = self._mark_duplicate(photo_record(path, st))
+                    rec = photo_record(path, st)
                     # Parse the sidecar before the write, so taken_at can be filled in one write.
                     sidecar = find_takeout_sidecar(path)
                     md = parse_takeout_sidecar(sidecar) if sidecar else None
                     if rec.taken_at is None and md is not None and md.taken_at:
                         rec.taken_at = md.taken_at
-                    existed = repo.get_photo_id_by_path(self.conn, rec.path) is not None
                     with self.conn:  # one transaction: the photo and its metadata together
+                        self.conn.execute("BEGIN IMMEDIATE")
+                        if library_repo.is_trashed(self.conn, rec.sha256):
+                            result.in_trash += 1
+                            continue
+                        # A purge may have removed the file while its metadata was being read.
+                        if not path.is_file():
+                            continue
+                        self._mark_duplicate(rec)
+                        existed = repo.get_photo_id_by_path(self.conn, rec.path) is not None
                         pid = repo.upsert_photo(self.conn, rec)
                         if md is not None:
                             repo.upsert_google_metadata(self.conn, pid, md)
@@ -208,12 +235,36 @@ class PhotoDB:
             on_scan_progress(scanned)
         return result
 
-    def add_photo(self, path: PathLike) -> int:
-        """Record a single file (or refresh its metadata), marking it as a duplicate the same
-        way scan_folder does. Returns the photo id."""
-        rec = self._mark_duplicate(photo_record(Path(_resolve(path))))
+    def add_photo(
+        self, path: PathLike, *, sha256: Optional[str] = None, takeout: Optional[TakeoutMetadata] = None,
+        if_trashed: Literal["raise", "skip", "restore_orphan"] = "raise",
+        place: Optional[Callable[[], Path]] = None,
+    ) -> Optional[int]:
+        """Record a photo, optionally placing its staged file after the trash check."""
+        path = Path(_resolve(path))
+        width, height, taken_at = image_info(path)
+        digest = sha256 if sha256 is not None else file_sha256(path)
         with self.conn:
-            return repo.upsert_photo(self.conn, rec)
+            self.conn.execute("BEGIN IMMEDIATE")
+            if library_repo.is_trashed(self.conn, digest):
+                if if_trashed == "skip":
+                    return None
+                if if_trashed != "restore_orphan" or library_repo.photo_id_by_hash(self.conn, digest) is not None:
+                    raise PhotoInTrash("photo is in trash")
+                library_repo.restore_from_trash(self.conn, {digest})
+            if place is not None:
+                path = Path(_resolve(place()))
+            st = path.stat()
+            rec = repo.PhotoRecord(
+                path=str(path), sha256=digest,
+                size=st.st_size, mtime=st.st_mtime, width=width, height=height,
+                taken_at=takeout.taken_at if taken_at is None and takeout is not None else taken_at,
+            )
+            self._mark_duplicate(rec)
+            photo_id = repo.upsert_photo(self.conn, rec)
+            if takeout is not None:
+                repo.upsert_google_metadata(self.conn, photo_id, takeout)
+            return photo_id
 
     def photo_id(self, ref: Union[int, str, Path]) -> Optional[int]:
         """Photo id from an id or a file path; None if not in the database."""
@@ -242,6 +293,7 @@ class PhotoDB:
         takeout["taken_at"] = photo.pop("takeout_taken_at")
         photo["takeout"] = takeout if takeout_id is not None else None
         photo["copies"] = repo.photo_copies(self.conn, photo_id)
+        photo.update(photo_extras(self, photo_id))
         return photo
 
     def prune(self) -> int:
@@ -249,6 +301,24 @@ class PhotoDB:
         gone = [pid for pid, path in repo.all_paths(self.conn) if not os.path.exists(path)]
         with self.conn:
             return repo.delete_photos(self.conn, gone)
+
+    def prune_folder(self, folder: Path) -> tuple[int, bool]:
+        """Remove missing rows under a readable folder, with an unmounted-drive guard."""
+        try:
+            folder = check_folder(folder)
+        except InvalidFolder:
+            return 0, True
+        known = [(pid, path) for pid, path in repo.all_paths(self.conn) if Path(path).is_relative_to(folder)]
+        missing = [(pid, path) for pid, path in known if not os.path.exists(path)]
+        if len(missing) * 2 > len(known):
+            return 0, True
+        if not missing:
+            return 0, False
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            still_missing = [pid for pid, path in missing
+                             if repo.get_photo_id_by_path(self.conn, path) == pid and not os.path.exists(path)]
+            return repo.delete_photos(self.conn, still_missing), False
 
     # ------------------------------------------------------------ embeddings (filled by the model)
 
@@ -264,8 +334,7 @@ class PhotoDB:
             yield todo[i:i + batch_size]
 
     def add_embedding(self, ref: Union[int, PathLike], embedding) -> int:
-        """Store one photo's embedding. ref is a photo id or a file path (a path not yet
-        in the database is recorded first). Returns the photo id."""
+        """Store an embedding for a recorded photo and return its id."""
         return next(iter(self.add_embeddings({ref: embedding}).values()))
 
     def add_embeddings(self, embeddings: Mapping) -> dict:
@@ -275,12 +344,14 @@ class PhotoDB:
         prepared = [(key, self._vec(vec)) for key, vec in embeddings.items()]  # validate all first
         ids = {}
         with self.conn:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
             for key, vec in prepared:
                 pid = self.photo_id(key)
                 if pid is None:
                     if isinstance(key, int):
                         raise LookupError(f"no photo with id {key}")
-                    pid = repo.upsert_photo(self.conn, photo_record(Path(_resolve(key))))
+                    raise PhotoNotFound("photo path is not in the database")
                 repo.set_embedding(self.conn, pid, vec)
                 ids[key] = pid
         return ids
@@ -304,7 +375,7 @@ class PhotoDB:
         score = cosine similarity."""
         rows = repo.knn(self.conn, self._vec(query), k, exclude_id=exclude)
         return [
-            Hit(r["id"], r["path"], float(r["similarity"]), r["taken_at"], r["width"], r["height"])
+            Hit(r["id"], r["path"], float(r["similarity"]), r["taken_at"], r["width"], r["height"], bool(r["favorite"]))
             for r in rows
         ]
 
@@ -366,7 +437,7 @@ class PhotoDB:
 
     def tagged(self, name: str, min_score: float = 0.0, limit: int = 100) -> list[Hit]:
         rows = repo.photos_with_label(self.conn, name.strip().lower(), min_score, limit)
-        return [Hit(r["id"], r["path"], float(r["score"]), r["taken_at"]) for r in rows]
+        return [Hit(r["id"], r["path"], float(r["score"]), r["taken_at"], favorite=bool(r["favorite"])) for r in rows]
 
     def photo_labels(self, ref, top: int = 10) -> list[dict]:
         pid = self.photo_id(ref)

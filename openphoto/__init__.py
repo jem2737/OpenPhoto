@@ -1,21 +1,35 @@
 """Public API for indexing and searching a photo library."""
 
+__version__ = "1.1.0"
+
 from .errors import (
+    AlbumNotFound,
+    DatabaseInUse,
+    FileTooLarge,
     FolderNotAllowed,
     IndexBusy,
     InvalidArgument,
     InvalidFolder,
     NotEmbedded,
+    NotEnoughSpace,
     OpenPhotoError,
+    PhotoInTrash,
     PhotoNotFound,
     SchemaMismatch,
     ServiceClosed,
+    SettingsUnreadable,
+    SettingsWriteFailed,
+    StorageNotConfigured,
+    UnsupportedFile,
+    UpgradeFailed,
 )
 
 __all__ = [
-    "OpenPhoto", "ModelHost", "Hit", "IndexStatus", "IndexSummary", "Progress", "Stats",
-    "OpenPhotoError", "SchemaMismatch", "PhotoNotFound", "NotEmbedded",
-    "InvalidFolder", "FolderNotAllowed", "IndexBusy", "InvalidArgument", "ServiceClosed",
+    "OpenPhoto", "ModelHost", "Hit", "IndexStatus", "IndexSummary", "ImportSummary", "Progress", "Stats",
+    "OpenPhotoError", "SchemaMismatch", "DatabaseInUse", "UpgradeFailed", "PhotoNotFound", "PhotoInTrash",
+    "AlbumNotFound", "NotEmbedded", "StorageNotConfigured", "UnsupportedFile", "FileTooLarge", "NotEnoughSpace",
+    "InvalidFolder", "FolderNotAllowed", "IndexBusy", "InvalidArgument", "ServiceClosed", "SettingsUnreadable",
+    "SettingsWriteFailed",
 ]
 
 
@@ -30,6 +44,10 @@ def __getattr__(name: str):
         from .model import ModelHost
 
         return ModelHost
+    if name == "ImportSummary":
+        from .importer import ImportSummary
+
+        return ImportSummary
     if name in {"Hit", "IndexStatus", "IndexSummary", "Progress", "Stats"}:
         from . import results
 

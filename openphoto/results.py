@@ -25,6 +25,9 @@ class IndexSummary:
     seconds: float = 0.0
     failed_embed_paths: list[str] = field(default_factory=list)
     failed_embed_total: int = 0
+    removed: int = 0
+    prune_skipped: bool = False
+    in_trash: int = 0
 
 
 def index_summary_payload(summary: IndexSummary) -> dict:
@@ -63,6 +66,12 @@ class Stats:
     with_metadata: int
     labels: int
     labels_with_embeddings: int
+    favorites: int = field(default=0, kw_only=True)
+    albums: int = field(default=0, kw_only=True)
+    trash: int = field(default=0, kw_only=True)
+    library_bytes: int = field(default=0, kw_only=True)
+    library_photos: int = field(default=0, kw_only=True)
+    library_embedded: int = field(default=0, kw_only=True)
 
 
 @dataclass

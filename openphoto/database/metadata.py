@@ -1,4 +1,4 @@
-"""File metadata for the database: size, mtime, sha256, pixel size and EXIF capture time
+"""File metadata for the database: size, mtime, sha256, pixel size and capture time
 for the photos table, and Google Takeout sidecars for the google_metadata table.
 
 Only reads image headers/EXIF and JSON files; no ML here, and nothing is written to the
@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import re
+from string import whitespace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -22,8 +23,17 @@ log = logging.getLogger(__name__)
 
 _EXIF_IFD = 0x8769
 _EXIF_DATETIME_ORIGINAL = 0x9003
+_EXIF_DATETIME_DIGITIZED = 0x9004
 _EXIF_DATETIME = 0x0132
 _EXIF_ORIENTATION = 0x0112
+_EXIF_OFFSET_TIME = 0x9010
+_EXIF_OFFSET_ORIGINAL = 0x9011
+_EXIF_OFFSET_DIGITIZED = 0x9012
+_OFFSET = re.compile(r"[+-]([0-9]{2}):([0-9]{2})")
+_XMP_CREATE_DATE = re.compile(
+    r'''\bxmp:CreateDate\s*=\s*(["'])(.*?)\1|<xmp:CreateDate(?:\s+[^<>]*)?>([^<]*)</xmp:CreateDate\s*>''',
+)
+_XMP_DATE = re.compile(r"(\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d)?)?)(?:\.\d+)?(Z|[+-]\d\d:\d\d)?")
 
 _heif_registered = False
 
@@ -48,13 +58,37 @@ def file_sha256(path, chunk: int = 1 << 20) -> str:
     return h.hexdigest()
 
 
-def _parse_exif_date(raw) -> Optional[str]:
+def _parse_exif_date(raw, offset=None) -> Optional[str]:
     if not raw:
         return None
     try:
-        return datetime.strptime(str(raw).strip("\x00 "), "%Y:%m:%d %H:%M:%S").isoformat()
+        date = datetime.strptime(str(raw).strip("\x00 "), "%Y:%m:%d %H:%M:%S").isoformat()
     except ValueError:
         return None
+    if isinstance(offset, str):
+        offset = offset.strip(whitespace + "\x00")
+        match = _OFFSET.fullmatch(offset)
+        if match and int(match[1]) <= 14 and int(match[2]) <= 59:
+            return date + offset
+    return date
+
+
+def _xmp_date(raw) -> Optional[str]:
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    if not isinstance(raw, str):
+        return None
+    for match in _XMP_CREATE_DATE.finditer(raw):
+        value = match.group(2) if match.group(1) else match.group(3)
+        date = _XMP_DATE.fullmatch(value.strip())
+        if date:
+            base, offset = date.groups()
+            try:
+                parsed = datetime.fromisoformat(base).isoformat(timespec="seconds")
+            except ValueError:
+                continue
+            return parsed + ("+00:00" if offset == "Z" else offset or "")
+    return None
 
 
 def image_info(path) -> tuple[Optional[int], Optional[int], Optional[str]]:
@@ -66,14 +100,19 @@ def image_info(path) -> tuple[Optional[int], Optional[int], Optional[str]]:
             exif = img.getexif()
             if exif.get(_EXIF_ORIENTATION) in (5, 6, 7, 8):  # rotated 90/270
                 w, h = h, w
-            raw = None
             try:
-                raw = exif.get_ifd(_EXIF_IFD).get(_EXIF_DATETIME_ORIGINAL)
+                exif_ifd = exif.get_ifd(_EXIF_IFD)
             except Exception:
-                pass
-            return w, h, _parse_exif_date(raw or exif.get(_EXIF_DATETIME))
-    except Exception as e:
-        log.warning("could not read image header %s: %s", path, e)
+                exif_ifd = {}
+            taken_at = (
+                _parse_exif_date(exif_ifd.get(_EXIF_DATETIME_ORIGINAL), exif_ifd.get(_EXIF_OFFSET_ORIGINAL))
+                or _parse_exif_date(exif_ifd.get(_EXIF_DATETIME_DIGITIZED), exif_ifd.get(_EXIF_OFFSET_DIGITIZED))
+                or _parse_exif_date(exif.get(_EXIF_DATETIME), exif_ifd.get(_EXIF_OFFSET_TIME))
+                or _xmp_date(img.info.get("xmp") or img.info.get("XML:com.adobe.xmp"))
+            )
+            return w, h, taken_at
+    except Exception:
+        log.warning("could not read image header")
         return None, None, None
 
 

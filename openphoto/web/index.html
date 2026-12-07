@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OpenPhoto</title>
+    <link rel="stylesheet" href="/css/app.css">
+    <script src="/js/boot.js"></script>
+    <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+    <div id="app"></div>
+
+    <template id="shell-template">
+        <header class="topbar">
+          <button class="menu-btn" type="button" title="Menu" aria-label="Menu" aria-expanded="true" aria-controls="sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <a class="logo" href="#/photos?view=all" title="Go to Photos"><span class="logo-mark" aria-hidden="true"></span>OpenPhoto</a>
+          <form class="search" role="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input aria-label="Search your photos" placeholder="Search your photos: &ldquo;dog on the beach&rdquo;, &ldquo;snow 2021&rdquo;…">
+          </form>
+          <div class="top-actions">
+            <button class="add-btn" type="button" data-upload title="Upload photos to the library" aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add photos
+            </button>
+            <div class="chrome-anchor">
+              <button class="icon-btn activity-indicator" type="button" data-chrome="activity" title="Activity" aria-label="Activity" aria-expanded="false" aria-controls="chrome-activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>
+              <section id="chrome-activity" class="chrome-popover chrome-activity" aria-label="Activity" hidden>
+                <h2>Activity</h2>
+                <p class="chrome-idle" role="status">Loading activity…</p>
+                <div class="chrome-running" hidden>
+                  <strong></strong>
+                  <div class="bar activity-progress" role="progressbar" aria-label="Indexing progress"><span></span></div>
+                  <p class="activity-stats"></p>
+                </div>
+                <p class="chrome-uploads" hidden></p>
+                <h3 hidden>Recent</h3>
+                <ul></ul>
+                <div class="chrome-power" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span></span>
+                </div>
+              </section>
+            </div>
+            <a class="icon-btn" href="#/settings" data-page="settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
+            <div class="chrome-anchor">
+              <button class="avatar" type="button" data-chrome="account" title="Account" aria-label="Account" aria-expanded="false" aria-controls="chrome-account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/></svg></button>
+              <section id="chrome-account" class="chrome-popover chrome-account" aria-label="Account" hidden>
+                <div class="chrome-account-head">
+                  <span class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/></svg></span>
+                  <div><strong>Account</strong><small id="account-status">Signed in on this device</small></div>
+                </div>
+                <a href="#/settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></a>
+                <button id="sign-out" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5m4-13 5 5-5 5m-5-5h10"/></svg>
+                  <span>Sign out of this device<small>You'll need the access key to sign back in</small></span>
+                </button>
+              </section>
+            </div>
+          </div>
+        </header>
+
+        <nav class="sidebar" id="sidebar" aria-label="Library navigation">
+          <div class="nav">
+            <a href="#/photos?view=all" data-page="photos"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>Photos</a>
+            <div class="nav-label">Library</div>
+            <a href="#/albums" data-page="albums"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12H4zM7 4h10"/></svg>Albums<span class="count" data-count="albums"></span></a>
+            <a href="#/favorites" data-page="favorites"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Favorites<span class="count" data-count="favorites"></span></a>
+            <a href="#/trash" data-page="trash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg>Trash<span class="count" data-count="trash"></span></a>
+          </div>
+
+          <div class="library" hidden>
+            <strong></strong>
+            <div class="bar"><span></span></div>
+            <span class="library-detail"></span>
+            <div class="power" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span></span></div>
+          </div>
+        </nav>
+        <main id="main" class="content"></main>
+        <div id="toasts"></div>
+    </template>
+
+    <template id="sign-in-template">
+        <main class="sign-in-layout">
+          <section class="add-dialog sign-in-card" aria-labelledby="sign-in-title">
+            <div class="logo"><span class="logo-mark" aria-hidden="true"></span>OpenPhoto</div>
+            <h1 id="sign-in-title">Sign in</h1>
+            <p class="add-description">Enter the access key from the setup wizard.</p>
+            <p class="inline-notice sign-in-changed" id="key-changed" role="alert" hidden>Your access key changed or was removed</p>
+            <div class="inline-notice sign-in-offline" id="server-offline" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>
+              <div>
+                <span role="alert">Can't reach OpenPhoto at this address. Check the server is running.</span>
+                <button type="button" class="text-btn" id="retry-access">Retry</button>
+              </div>
+            </div>
+            <form class="sign-in-form" autocomplete="off">
+              <div class="form-field">
+                <label for="sign-in-key">Access key</label>
+                <div class="password-field">
+                  <input class="field-input" id="sign-in-key" type="password" required placeholder="Enter access key" spellcheck="false" autocapitalize="none">
+                  <button type="button" class="icon-btn" id="show-sign-in-key" aria-controls="sign-in-key" aria-label="Show access key" title="Show access key">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/><path id="eye-slash" d="M4 4l16 16" hidden=""/></svg>
+                  </button>
+                </div>
+                <span class="sign-in-error" id="wrong-key-error" role="alert" hidden>That key didn't work. Check it and try again.</span>
+              </div>
+              <button type="submit" class="primary-btn">Sign in</button>
+            </form>
+            <details class="sign-in-help">
+              <summary>Where do I find the key?</summary>
+              <p>Run <code>openphoto key</code> on the server to see it again.</p>
+            </details>
+          </section>
+        </main>
+    </template>
+
+    <template id="screen-heading-template">
+        <header class="page-head"><h1></h1></header>
+    </template>
+
+    <template id="photos-template">
+        <div class="photos-page">
+            <header class="page-head photos-head">
+                <h1>Photos</h1><span class="sub">Newest first, by date taken</span>
+                <div class="view" role="group" aria-label="Photo views">
+                    <button type="button" data-view="years">Years</button>
+                    <button type="button" data-view="months">Months</button>
+                    <button type="button" data-view="all">All photos</button>
+                </div>
+                <button type="button" class="secondary-btn select-entry" hidden>Select photos</button>
+            </header>
+            <section class="view-section year-cards" aria-label="Photos by year" hidden></section>
+            <section class="view-section months-view" aria-label="Photos by month" hidden></section>
+            <section class="photo-grid" aria-label="All photos" hidden></section>
+            <p class="grid-empty" role="status" hidden>No photos yet</p>
+            <p class="timeline-status" role="status" hidden></p>
+            <div class="scrubber" aria-label="Timeline years" hidden></div>
+        </div>
+    </template>
+    <template id="photo-cover-template">
+        <button class="cover-card" type="button">
+            <span class="cover-image"><img alt=""></span>
+            <span class="cover-text"><strong></strong><small></small></span>
+        </button>
+    </template>
+    <template id="photo-cover-year-template">
+        <section class="month-year">
+            <h2></h2>
+            <div class="month-cards"></div>
+        </section>
+    </template>
+    <template id="photo-year-marker-template"><span></span></template>
+    <template id="photo-active-year-template"><b aria-current="true"></b></template>
+
+    <template id="photo-grid-template">
+        <div class="grid-items"></div>
+        <div class="grid-sentinel" aria-hidden="true" hidden></div>
+        <div class="grid-status" hidden><span role="status"></span><button class="text-btn" type="button" hidden>Retry</button></div>
+    </template>
+    <template id="photo-month-template">
+        <section class="group">
+            <h3><strong class="month-label"></strong><span class="photo-count"></span></h3>
+            <div class="tiles"></div>
+        </section>
+    </template>
+    <template id="photo-tile-template">
+        <div class="tile">
+            <button type="button" class="tile-open"><img alt=""></button>
+            <button type="button" class="check" title="Select photo" aria-pressed="false" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+            </button>
+            <button type="button" class="tile-heart" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>
+            </button>
+        </div>
+    </template>
+    <template id="photo-selection-template">
+        <header class="topbar selection-bar" aria-label="Selection actions">
+            <button type="button" class="icon-btn" id="exit-selection" title="Exit selection" aria-label="Exit selection">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+            <strong id="selected-count" role="status"></strong>
+            <div class="top-actions selection-actions">
+                <button type="button" id="favorite-selected" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Favorite</button>
+                <button type="button" id="add-selected" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M7 4h10m-5 6v6m-3-3h6"/></svg>Add to album</button>
+                <button type="button" id="trash-selected" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6"/></svg>Trash</button>
+                <span title="Coming later"><button type="button" disabled title="Coming later"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>Download</button></span>
+            </div>
+        </header>
+    </template>
+    <template id="favorites-template">
+        <div class="favorites-page">
+            <header class="page-head library-head">
+                <div><h1 tabindex="-1">Favorites</h1><span class="sub favorites-total">Newest first</span></div>
+            </header>
+            <div class="photo-grid favorites-grid"></div>
+            <section class="library-empty" hidden>
+                <div>
+                    <div class="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></div>
+                    <h2>No favorites yet</h2>
+                    <p>Tap the heart on any photo to keep it here.</p>
+                </div>
+            </section>
+        </div>
+    </template>
+
+    <template id="albums-template">
+        <div>
+            <header class="page-head library-head">
+                <div><h1>Albums</h1><span class="sub" id="album-total"></span></div>
+                <div class="library-actions">
+                    <div class="view" role="group" aria-label="Sort albums">
+                        <button type="button" data-sort="recent">Recent</button>
+                        <button type="button" data-sort="name">Name</button>
+                        <button type="button" data-sort="newest">Newest photo</button>
+                    </div>
+                    <button id="new-album" type="button" class="primary-btn" data-new-album aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New album</button>
+                </div>
+            </header>
+            <p class="grid-status" role="status"></p>
+            <section class="album-grid" aria-label="Albums">
+                <button type="button" class="new-album-tile" data-new-album aria-haspopup="dialog">
+                    <span class="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>New album
+                </button>
+            </section>
+            <section class="library-empty" id="albums-empty" hidden>
+                <div>
+                    <div class="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M7 4h10m-9 9 2-2 4 4 2-2 3 3"/></svg></div>
+                    <h2>No albums yet</h2>
+                    <p>Group photos into albums, like a trip or a project. A photo can be in more than one album, and deleting an album never deletes photos.</p>
+                    <div class="dialog-actions">
+                        <button type="button" class="primary-btn" data-new-album aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New album</button>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </template>
+
+    <template id="album-template">
+        <div>
+            <a class="text-btn album-back" href="#/albums"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Albums</a>
+            <p class="grid-status" role="status">Loading album…</p>
+            <header class="page-head library-head album-head" hidden>
+                <div>
+                    <h1>
+                        <button type="button" class="inline-edit" id="album-title" title="Rename album"><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M5 19l1-5L16 4a2.8 2.8 0 0 1 4 4L10 18z"/></svg></button>
+                        <input type="text" class="field-input inline-field" id="edit-name" aria-label="Album title" hidden>
+                    </h1>
+                    <span class="sub" id="album-meta"></span>
+                    <div class="album-description">
+                        <button type="button" class="inline-edit" id="album-description" title="Edit description"><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M5 19l1-5L16 4a2.8 2.8 0 0 1 4 4L10 18z"/></svg></button>
+                        <textarea class="field-input inline-field" id="edit-description" aria-label="Album description" rows="3" hidden></textarea>
+                    </div>
+                </div>
+                <div class="library-actions">
+                    <button type="button" class="primary-btn" data-add-photos aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add photos</button>
+                    <div class="overflow-control">
+                        <button type="button" class="icon-btn overflow-trigger" id="album-actions" title="Album actions" aria-label="Album actions" aria-expanded="false" aria-controls="album-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+                        <div class="overflow-menu" id="album-menu" hidden>
+                            <button type="button" id="rename-album">Rename</button>
+                            <button type="button" id="change-cover">Change cover</button>
+                            <button type="button" id="delete-album" class="danger-text" aria-haspopup="dialog">Delete album</button>
+                        </div>
+                    </div>
+                </div>
+            </header>
+            <div class="album-sort" hidden>
+                <select class="small-select" id="photo-sort" aria-label="Sort album photos">
+                    <option value="oldest">Oldest first</option>
+                    <option value="newest">Newest first</option>
+                    <option value="added">Recently added</option>
+                </select>
+            </div>
+            <section class="album-photos" aria-label="Photos in album"></section>
+            <section class="library-empty" id="album-empty" hidden>
+                <div>
+                    <div class="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M7 4h10m-9 9 2-2 4 4 2-2 3 3"/></svg></div>
+                    <h2>This album is empty</h2>
+                    <p>Add photos from your library or upload new ones.</p>
+                    <div class="dialog-actions">
+                        <button type="button" class="primary-btn" data-add-photos aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add photos</button>
+                        <button type="button" class="secondary-btn" data-upload aria-haspopup="dialog">Upload from this device</button>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </template>
+
+    <template id="trash-template">
+        <div>
+            <header class="page-head library-head">
+                <div><h1>Trash</h1><span class="sub" id="trash-total"></span></div>
+                <button type="button" class="secondary-btn danger-text" id="empty-trash" aria-haspopup="dialog" hidden>Empty trash</button>
+            </header>
+            <div class="inline-notice trash-notice" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+                <span>Photos in Trash are <strong>deleted from this computer for good</strong> after <span class="trash-retention"></span>. Restore a photo to put it back in your library and albums.</span>
+            </div>
+            <section class="trash-grid" aria-label="Trashed photos"></section>
+            <section class="library-empty trash-empty" hidden>
+                <div>
+                    <div class="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg></div>
+                    <h2>Trash is empty</h2>
+                    <p>Photos you delete stay here <span class="trash-empty-retention"></span>before they're removed for good.</p>
+                </div>
+            </section>
+        </div>
+    </template>
+
+    <template id="library-selection-template">
+        <header class="topbar selection-bar" aria-label="Selection actions" hidden>
+            <button type="button" class="icon-btn" title="Exit selection" aria-label="Exit selection">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+            <strong role="status"></strong>
+            <div class="top-actions selection-actions"></div>
+        </header>
+    </template>
+
+    <template id="search-template">
+        <div>
+            <div class="page-head search-head">
+                <div><h1>Search</h1><span class="sub" id="results-count" aria-live="polite" hidden></span></div>
+                <div class="view" role="group" aria-label="Sort search results" hidden>
+                    <button type="button" data-sort="best" aria-pressed="true">Best match</button>
+                    <button type="button" data-sort="newest" aria-pressed="false">Newest</button>
+                    <button type="button" data-sort="oldest" aria-pressed="false">Oldest</button>
+                </div>
+            </div>
+            <section aria-label="Search results">
+                <div class="results"></div>
+                <div class="results-footer"><button type="button" class="secondary-btn" id="show-more" hidden>Show more results</button></div>
+            </section>
+            <p class="search-progress" role="status" hidden>Searching…</p>
+            <section class="search-state" id="search-loading" aria-live="polite" hidden>
+                <div>
+                    <div class="status-icon" aria-hidden="true"><span class="spinner"></span></div>
+                    <h2>Getting search ready…</h2>
+                    <p>The first search after a restart takes about 30 seconds.</p>
+                </div>
+            </section>
+            <section class="search-state" id="search-empty" aria-live="polite" hidden>
+                <div>
+                    <div class="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+                    <h2></h2>
+                    <ul>
+                        <li>Try fewer words</li>
+                        <li>Describe what's in the photo: 'red car', 'birthday cake'</li>
+                    </ul>
+                </div>
+            </section>
+            <p class="grid-status" hidden><span role="status"></span><button type="button" class="text-btn">Retry</button></p>
+        </div>
+    </template>
+
+    <template id="viewer-template">
+        <section class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" tabindex="-1">
+            <div class="viewer-stage">
+                <div class="viewer-photo">
+                    <img id="viewer-image" alt="" draggable="false" hidden>
+                    <p class="viewer-status" role="status" hidden></p>
+                </div>
+                <div class="viewer-shade viewer-shade-top viewer-chrome" aria-hidden="true"></div>
+                <div class="viewer-shade viewer-shade-bottom viewer-chrome" aria-hidden="true"></div>
+                <a class="icon-btn viewer-back viewer-chrome" id="viewer-back" aria-keyshortcuts="Escape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></a>
+                <div class="viewer-tools viewer-chrome">
+                    <div class="viewer-toolbar" role="group" aria-label="Photo actions">
+                        <button type="button" class="icon-btn" id="viewer-share" title="Share" aria-label="Share" aria-expanded="false" aria-controls="viewer-share-options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M7 10H5v10h14V10h-2"/></svg></button>
+                        <button type="button" class="icon-btn" id="viewer-zoom" title="Zoom in" aria-label="Zoom" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4M7.5 10.5h6"/><path class="viewer-zoom-plus" d="M10.5 7.5v6"/></svg></button>
+                        <button type="button" class="icon-btn" id="toggle-info" title="Info (I)" aria-label="Info" aria-keyshortcuts="I" aria-expanded="false" aria-controls="viewer-info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button>
+                        <button type="button" class="icon-btn viewer-favorite" id="viewer-favorite" title="Favorite (F)" aria-label="Favorite" aria-keyshortcuts="F" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></button>
+                        <button type="button" class="icon-btn" id="viewer-trash" title="Trash" aria-label="Trash" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6"/></svg></button>
+                        <button type="button" class="icon-btn" id="viewer-restore" title="Restore" aria-label="Restore" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg></button>
+                        <button type="button" class="icon-btn" id="viewer-more" title="More options" aria-label="More options" aria-expanded="false" aria-controls="viewer-more-options"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></g></svg></button>
+                    </div>
+                    <div class="viewer-popover viewer-share-popover" id="viewer-share-options" role="group" aria-labelledby="viewer-share-title" hidden>
+                        <h2 id="viewer-share-title">Share this photo</h2>
+                        <button type="button" id="viewer-send" hidden>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 17-7-7 17-2-8-8-2Zm8 2 9-9"/></svg>
+                            <span>Send with an app…<small>Uses your device's share menu, e.g. Messages or email</small></span>
+                        </button>
+                        <button type="button" id="viewer-share-download">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
+                            <span>Download to share<small>Saves the original to this device</small></span>
+                        </button>
+                    </div>
+                    <div class="viewer-popover" id="viewer-more-options" role="group" aria-label="More options" hidden>
+                        <button type="button" id="viewer-download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>Download</button>
+                        <button type="button" id="viewer-add-album" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M7 4h10m-5 6v6m-3-3h6"/></svg>Add to album</button>
+                        <a id="viewer-similar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="13" height="13" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10m-3 1-4-4-5 6"/><circle cx="8.5" cy="11.5" r="1"/></svg>Find similar photos</a>
+                    </div>
+                </div>
+                <button type="button" class="viewer-arrow previous viewer-chrome" id="previous-photo" title="Previous photo" aria-label="Previous photo" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+                <button type="button" class="viewer-arrow next viewer-chrome" id="next-photo" title="Next photo" aria-label="Next photo" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                <nav class="viewer-filmstrip viewer-chrome" aria-label="Photo filmstrip" id="viewer-filmstrip"></nav>
+            </div>
+            <div class="viewer-scrim" aria-hidden="true"></div>
+            <aside class="viewer-info" id="viewer-info" aria-labelledby="info-title" inert>
+                <header class="viewer-info-header">
+                    <h2 id="info-title">Info</h2>
+                    <button type="button" class="icon-btn" id="close-info" title="Close Info" aria-label="Close Info"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                </header>
+                <p class="viewer-info-message muted" role="status" hidden></p>
+                <div class="viewer-metadata" hidden>
+                    <section><h3>Date taken</h3><p id="photo-date"></p></section>
+                    <section>
+                        <h3>Details</h3>
+                        <dl>
+                            <div><dt>File name</dt><dd id="photo-name"></dd></div>
+                            <div><dt>Dimensions</dt><dd id="photo-dimensions"></dd></div>
+                            <div><dt>File size</dt><dd id="photo-size"></dd></div>
+                            <div id="photo-device-row"><dt>Device</dt><dd id="photo-device"></dd></div>
+                        </dl>
+                    </section>
+                    <section id="photo-takeout">
+                        <h3>Google Takeout</h3>
+                        <p id="photo-title"></p>
+                        <p id="photo-description"></p>
+                    </section>
+                    <section>
+                        <h3>Library</h3>
+                        <p id="photo-folder"></p>
+                        <p class="muted" id="photo-added"></p>
+                        <p id="photo-searchable" hidden>Searchable</p>
+                        <p class="muted" id="photo-trashed" hidden>In Trash</p>
+                        <dl class="album-info-links"><div><dt>Albums</dt><dd id="photo-albums"></dd></div></dl>
+                    </section>
+                </div>
+            </aside>
+        </section>
+    </template>
+
+    <template id="activity-row-template">
+        <li><span class="status-icon"></span><span><span class="activity-summary"></span><small><time></time></small></span></li>
+    </template>
+    <template id="activity-upload-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17H5a4 4 0 0 1-.9-7.9A6 6 0 0 1 16 8a4.5 4.5 0 1 1 2.5 8.2H18M12 21V11m-4 4 4-4 4 4"/></svg>
+    </template>
+    <template id="activity-trash-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg>
+    </template>
+    <template id="activity-index-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h10M5 17h7m4 0 2 2 4-5"/></svg>
+    </template>
+
+    <template id="upload-panel-template">
+        <dialog class="add-dialog modal-dialog upload-panel" id="upload-panel" aria-labelledby="upload-title" aria-describedby="upload-description">
+            <h1 id="upload-title" tabindex="-1">Add photos</h1>
+            <p class="add-description" id="upload-description">Upload photos from this device to your OpenPhoto library.</p>
+            <div id="upload-choose">
+                <div class="upload-drop" id="upload-drop">
+                    <svg class="upload-cloud" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17H5a4 4 0 0 1-.9-7.9A6 6 0 0 1 16 8a4.5 4.5 0 1 1 2.5 8.2H18M12 21V11m-4 4 4-4 4 4"/></svg>
+                    <strong>Drag a photo or a folder here</strong>
+                    <span class="upload-or">or</span>
+                    <div class="dialog-actions">
+                        <button class="secondary-btn" type="button" id="pick-photo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>Choose photo</button>
+                        <button class="secondary-btn" type="button" id="pick-folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Choose folder</button>
+                    </div>
+                    <p class="folder-note">JPEG, PNG, HEIC, WebP and more · Videos aren't supported yet</p>
+                    <input type="file" id="upload-file" accept="image/*,.heic,.heif,.tif,.tiff" hidden>
+                    <input type="file" id="upload-folder" webkitdirectory multiple hidden>
+                </div>
+                <p class="danger-text" id="upload-choose-error" role="alert" hidden></p>
+                <div class="dialog-footer upload-choose-footer">
+                    <button class="secondary-btn" type="button" data-close>Cancel</button>
+                </div>
+            </div>
+            <div id="upload-ready" hidden>
+                <div class="upload-summary">
+                    <div class="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
+                    <div><strong id="ready-name"></strong><div id="ready-count"></div></div>
+                    <button class="text-btn" type="button" id="upload-change">Change</button>
+                </div>
+                <label class="upload-album">
+                    <span>Add to album</span>
+                    <select class="small-select" id="upload-album">
+                        <option value="">None</option>
+                        <option value="new">New album…</option>
+                    </select>
+                </label>
+                <div class="upload-previews" role="group" aria-label="Selected photo previews"></div>
+                <p class="upload-help" id="upload-known" role="status"></p>
+                <p class="upload-help">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+                    <span>OpenPhoto skips photos already in your library, so it's safe to upload the same folder twice.</span>
+                </p>
+                <div class="upload-skipped" hidden>
+                    <span></span>
+                    <button class="text-btn" type="button" id="toggle-skipped" aria-expanded="false" aria-controls="skipped-files">Show</button>
+                    <ul id="skipped-files" hidden></ul>
+                </div>
+                <div class="dialog-footer upload-ready-footer">
+                    <div class="dialog-actions">
+                        <button class="secondary-btn" type="button" data-close>Cancel</button>
+                        <button class="primary-btn" type="button" id="start-upload" disabled>Upload</button>
+                    </div>
+                </div>
+            </div>
+        </dialog>
+    </template>
+
+    <template id="upload-card-template">
+        <aside class="activity-card upload-card" id="upload-card" aria-labelledby="upload-card-title">
+            <div class="activity-head">
+                <div class="status-icon">
+                    <svg class="upload-card-running" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17H5a4 4 0 0 1-.9-7.9A6 6 0 0 1 16 8a4.5 4.5 0 1 1 2.5 8.2H18M12 21V11m-4 4 4-4 4 4"/></svg>
+                    <svg class="upload-card-done" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="m5 12 4 4L19 6"/></svg>
+                    <svg class="upload-card-problem" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M10.3 4.8a2 2 0 0 1 3.4 0l8 13.3A2 2 0 0 1 20 21H4a2 2 0 0 1-1.7-2.9zM12 9v4m0 4h.01"/></svg>
+                </div>
+                <h2 id="upload-card-title" tabindex="-1"></h2>
+            </div>
+            <div class="activity-body">
+                <div class="upload-card-progress">
+                    <div class="bar activity-progress upload-progress" role="progressbar" aria-label="Upload progress" aria-valuemin="0"><span></span></div>
+                    <p class="activity-stats"><strong id="upload-card-count"></strong></p>
+                    <p class="activity-stats" id="upload-card-speed" aria-live="polite"></p>
+                    <div class="activity-foot">
+                        <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Then: making photos searchable</span>
+                    </div>
+                    <p class="read-warning upload-warning">Keep this tab open until the upload finishes.</p>
+                </div>
+                <p id="upload-card-message" hidden></p>
+                <div class="upload-card-summary" hidden>
+                    <p id="upload-card-known"></p>
+                    <p id="upload-card-skipped"></p>
+                    <p id="upload-card-failed"></p>
+                    <p class="done-time" id="upload-card-time"></p>
+                    <div class="activity-foot">
+                        <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Search indexing continues in the background.</span>
+                        <button type="button" class="text-btn" id="upload-card-activity">Activity</button>
+                    </div>
+                </div>
+                <div class="dialog-actions done-action">
+                    <button class="secondary-btn" type="button" id="upload-card-pause">Pause</button>
+                    <button class="primary-btn" type="button" id="upload-card-resume" hidden>Resume</button>
+                    <button class="secondary-btn" type="button" id="upload-card-cancel">Cancel upload</button>
+                    <a class="primary-btn" href="#/photos?view=all" id="upload-card-view" hidden>View photos</a>
+                    <button class="secondary-btn" type="button" id="upload-card-close" hidden>Close</button>
+                </div>
+            </div>
+        </aside>
+    </template>
+
+    <template id="toast-template">
+        <div class="toast" role="status"><span></span><button type="button" hidden></button></div>
+    </template>
+
+    <template id="new-album-template">
+        <dialog class="add-dialog modal-dialog" aria-labelledby="new-album-title">
+            <form novalidate>
+                <h2 id="new-album-title">New album</h2>
+                <label class="form-field">Name<input class="field-input" id="new-album-name" name="name" required autofocus></label>
+                <label class="form-field">Description (optional)<textarea class="field-input" id="new-album-description" name="description" rows="3"></textarea></label>
+                <p class="danger-text" role="status"></p>
+                <div class="dialog-footer dialog-actions">
+                    <button type="button" class="secondary-btn">Cancel</button>
+                    <button type="submit" class="primary-btn">Create album</button>
+                </div>
+            </form>
+        </dialog>
+    </template>
+
+    <template id="empty-cover-template">
+        <span class="status-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M7 4h10m-9 9 2-2 4 4 2-2 3 3"/></svg></span>
+    </template>
+
+    <template id="album-choice-template">
+        <dialog class="add-dialog modal-dialog" aria-labelledby="album-choice-title">
+            <h2 id="album-choice-title">Add to album</h2>
+            <button type="button" class="text-btn" data-new-album>New album…</button>
+            <div class="album-choices"></div>
+            <p class="grid-status" role="status">Loading albums…</p>
+            <div class="dialog-footer dialog-actions">
+                <button type="button" class="secondary-btn" data-cancel>Cancel</button>
+            </div>
+        </dialog>
+    </template>
+
+    <template id="photo-picker-template">
+        <dialog id="photo-picker" class="add-dialog modal-dialog album-picker" aria-labelledby="picker-title">
+            <header class="picker-header">
+                <div class="page-head">
+                    <h2 id="picker-title"></h2>
+                    <button type="button" class="secondary-btn" data-upload aria-haspopup="dialog">Upload from this device</button>
+                </div>
+            </header>
+            <div class="picker-grid">
+                <section aria-label="Library photos"></section>
+                <p class="grid-empty" role="status" hidden>No photos in your library</p>
+            </div>
+            <div class="dialog-footer">
+                <span class="picker-count" role="status"></span>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-btn" data-cancel autofocus>Cancel</button>
+                    <button type="button" class="primary-btn" id="add-picked-photos" disabled>Add photos</button>
+                </div>
+            </div>
+        </dialog>
+    </template>
+
+    <template id="settings-template">
+        <div>
+            <header class="page-head library-head"><h1>Settings</h1></header>
+            <div class="settings-layout">
+                <nav class="settings-nav" aria-label="Settings sections">
+                    <a href="#/settings/library" data-section="library">Library</a>
+                    <a href="#/settings/search" data-section="search">Search</a>
+                    <a href="#/settings/trash" data-section="trash">Trash</a>
+                    <a href="#/settings/access" data-section="access">Access</a>
+                    <a href="#/settings/power" data-section="power">Power</a>
+                    <a href="#/settings/about" data-section="about">About</a>
+                </nav>
+                <div>
+                    <section class="settings-card" data-section="library" aria-labelledby="library-heading">
+                        <h2 id="library-heading">Library</h2>
+                        <div class="settings-row">
+                            <div><strong>Photo storage</strong><p>Where uploaded photos are saved. Change it with <code>openphoto setup</code> in the terminal.</p></div>
+                            <code id="storage-path"></code>
+                        </div>
+                        <div class="settings-row">
+                            <strong>Library size</strong>
+                            <span id="library-size">Loading…</span>
+                        </div>
+                        <div class="settings-row">
+                            <div>
+                                <strong>Check library</strong>
+                                <p id="check-library-description">Find new, changed or missing files in the photo storage folder</p>
+                                <p id="check-status" role="status"></p>
+                            </div>
+                            <button type="button" class="secondary-btn" id="check-library" aria-describedby="check-library-description">Check library</button>
+                        </div>
+                    </section>
+
+                    <section class="settings-card" data-section="search" aria-labelledby="search-heading">
+                        <h2 id="search-heading">Search</h2>
+                        <div class="settings-row">
+                            <div><strong>Search model</strong><p id="model-description"></p></div>
+                            <span class="ready-pill" id="model-status"></span>
+                        </div>
+                        <div class="settings-row">
+                            <div>
+                                <label for="warm-up"><strong>Load the search model when OpenPhoto starts</strong></label>
+                                <p id="warm-up-description">Faster first search, uses about 1.2 GB of memory</p>
+                                <p data-locked hidden>Set by an environment variable on the server</p>
+                            </div>
+                            <input class="settings-switch" type="checkbox" role="switch" id="warm-up" aria-describedby="warm-up-description" data-setting="warm_up">
+                        </div>
+                    </section>
+
+                    <section class="settings-card" data-section="trash" aria-labelledby="trash-heading">
+                        <h2 id="trash-heading">Trash</h2>
+                        <div class="settings-row">
+                            <div>
+                                <label for="trash-retention"><strong>Keep deleted photos for</strong></label>
+                                <p id="retention-description">Then the files are deleted from the server's disk for good.</p>
+                                <p data-locked hidden>Set by an environment variable on the server</p>
+                            </div>
+                            <select class="small-select" id="trash-retention" aria-describedby="retention-description" data-setting="trash_days">
+                                <option value="7">7 days</option>
+                                <option value="14">14 days</option>
+                                <option value="30">30 days</option>
+                                <option value="60">60 days</option>
+                            </select>
+                        </div>
+                    </section>
+
+                    <section class="settings-card" data-section="access" aria-labelledby="access-heading">
+                        <h2 id="access-heading">Access</h2>
+                        <div class="settings-row" id="access-local" hidden>
+                            <strong>No access key: only this machine can connect</strong>
+                        </div>
+                        <div class="settings-row" id="access-key-row">
+                            <strong>Access key</strong>
+                            <div class="settings-value">
+                                <code id="access-key"></code>
+                                <button type="button" class="text-btn" id="show-key" aria-controls="access-key" aria-label="Show access key">Show</button>
+                                <button type="button" class="text-btn" id="copy-key" aria-label="Copy access key">Copy</button>
+                                <button type="button" class="secondary-btn" id="make-key" aria-haspopup="dialog">Make a new key</button>
+                            </div>
+                            <p id="key-status" role="status"></p>
+                        </div>
+                        <div class="settings-row">
+                            <div><strong>Network</strong><p>Addresses this server can be reached at</p><p id="address-status" role="status"></p></div>
+                            <ul class="settings-addresses" id="addresses"></ul>
+                        </div>
+                    </section>
+
+                    <section class="settings-card" data-section="power" aria-labelledby="power-heading">
+                        <h2 id="power-heading">Power</h2>
+                        <div class="settings-row">
+                            <div>
+                                <label for="show-power"><strong>Show power use while OpenPhoto works</strong></label>
+                                <p id="power-reading" hidden></p>
+                                <p data-locked hidden>Set by an environment variable on the server</p>
+                            </div>
+                            <input class="settings-switch" type="checkbox" role="switch" id="show-power" data-setting="show_power">
+                        </div>
+                    </section>
+
+                    <section class="settings-card" data-section="about" aria-labelledby="about-heading">
+                        <h2 id="about-heading">About</h2>
+                        <div class="settings-row">
+                            <span><strong id="about-version"></strong> · API v1</span>
+                            <button type="button" class="secondary-btn" id="check-updates" aria-controls="update-info" aria-expanded="false">Check for updates</button>
+                        </div>
+                        <p class="settings-info" id="update-info" hidden>To update, run <code>git pull</code> and then <code>openphoto setup --update</code> in the terminal. Your photos, database and settings are kept outside the program folder, so updating never touches them.</p>
+                    </section>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="address-row-template">
+        <li>
+            <code></code>
+            <span class="ready-pill" hidden>This browser</span>
+            <button type="button" class="text-btn">Copy</button>
+        </li>
+    </template>
+
+    <template id="key-created-template">
+        <dialog class="add-dialog modal-dialog" aria-labelledby="key-created-title" aria-describedby="key-created-description">
+            <h2 id="key-created-title">New access key</h2>
+            <p class="inline-notice" id="key-created-description">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+                <span>Save it now. OpenPhoto won't show it again.</span>
+            </p>
+            <p class="add-description" id="key-save-warning" role="alert" hidden></p>
+            <div class="new-key-value">
+                <code class="new-key-code" id="new-key"></code>
+                <button type="button" class="secondary-btn" id="copy-new-key" aria-label="Copy new access key" autofocus>Copy</button>
+            </div>
+            <div class="dialog-footer dialog-actions">
+                <span id="key-copy-status" class="add-description" role="status"></span>
+                <button type="button" class="primary-btn" id="done-key">Done</button>
+            </div>
+        </dialog>
+    </template>
+
+    <template id="confirm-dialog-template">
+        <dialog class="add-dialog modal-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+            <form method="dialog">
+                <h2 id="confirm-title"></h2>
+                <p class="add-description" id="confirm-body"></p>
+                <label class="checkbox-field" hidden><input type="checkbox"><span></span></label>
+                <div class="dialog-footer dialog-actions">
+                    <button type="submit" class="secondary-btn" value="cancel" autofocus>Cancel</button>
+                    <button type="submit" class="primary-btn" value="confirm"></button>
+                </div>
+            </form>
+        </dialog>
+    </template>
+</body>
+</html>

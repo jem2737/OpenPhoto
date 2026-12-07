@@ -2,12 +2,21 @@
 callers own the transaction (`with conn:`)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Iterator, Optional, Sequence
 
 import numpy as np
+
+from openphoto.database import library_repo
+from openphoto.errors import InvalidArgument
+
+ACTIVITY_KINDS: tuple[str, ...] = (
+    "index", "upload", "import", "trash_emptied", "trash_purged", "key_replaced", "db_upgraded",
+)
+ACTIVITY_KEEP = 500
 
 
 def now_iso() -> str:
@@ -71,6 +80,56 @@ def set_meta(conn, key: str, value: str) -> None:
     )
 
 
+# ---------------------------------------------------------------- activity
+
+def _encode_activity_detail(detail: Optional[dict]) -> Optional[str]:
+    try:
+        return json.dumps(detail) if detail is not None else None
+    except (TypeError, ValueError, RecursionError) as e:
+        raise InvalidArgument("activity detail must be JSON-serializable") from e
+
+
+def add_activity(conn, kind: str, summary: str, detail: Optional[dict] = None) -> int:
+    if kind not in ACTIVITY_KINDS:
+        raise InvalidArgument(f"unknown activity kind {kind!r}")
+    encoded_detail = _encode_activity_detail(detail)
+    row = conn.execute(
+        "INSERT INTO activity(at, kind, summary, detail) VALUES (?, ?, ?, ?) RETURNING id",
+        (now_iso(), kind, summary, encoded_detail),
+    ).fetchone()
+    conn.execute(
+        """
+        DELETE FROM activity WHERE id IN (
+            SELECT id FROM activity ORDER BY id DESC LIMIT -1 OFFSET ?
+        )
+        """,
+        (ACTIVITY_KEEP,),
+    )
+    return row[0]
+
+
+def update_activity(conn, activity_id: int, summary: str, detail: Optional[dict]) -> bool:
+    result = conn.execute(
+        "UPDATE activity SET summary = ?, detail = ? WHERE id = ?",
+        (summary, _encode_activity_detail(detail), activity_id),
+    )
+    return result.rowcount > 0
+
+
+def recent_activity(conn, limit: int = 20) -> list[dict]:
+    if limit < 1:
+        raise InvalidArgument("activity limit must be at least 1")
+    rows = conn.execute(
+        "SELECT id, at, kind, summary, detail FROM activity ORDER BY id DESC LIMIT ?",
+        (limit,),
+    )
+    return [
+        {"id": row_id, "at": at, "kind": kind, "summary": summary,
+         "detail": json.loads(detail) if detail is not None else None}
+        for row_id, at, kind, summary, detail in rows
+    ]
+
+
 # ---------------------------------------------------------------- photos
 
 def is_unchanged(conn, path: str, size: int, mtime: float) -> bool:
@@ -117,6 +176,12 @@ def get_photo(conn, photo_id: int) -> Optional[sqlite3.Row]:
     return conn.execute("SELECT * FROM photos WHERE id = ?", (photo_id,)).fetchone()
 
 
+def photos_by_sha256(conn, sha256: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id, path, size, mtime FROM photos WHERE sha256 = ? ORDER BY id", (sha256,),
+    ).fetchall()
+
+
 def photo_copies(conn, photo_id: int) -> list[str]:
     return [
         row["path"] for row in conn.execute(
@@ -145,9 +210,22 @@ def all_paths(conn) -> Iterator[tuple[int, str]]:
 
 def delete_photos(conn, photo_ids: Iterable[int]) -> int:
     n = 0
+    affected_hashes = set()
     for pid in photo_ids:
         conn.execute("DELETE FROM photo_vec WHERE photo_id = ?", (pid,))
-        n += conn.execute("DELETE FROM photos WHERE id = ?", (pid,)).rowcount
+        row = conn.execute("DELETE FROM photos WHERE id = ? RETURNING sha256", (pid,)).fetchone()
+        if row is not None:
+            n += 1
+            if row["sha256"] is not None:
+                affected_hashes.add(row["sha256"])
+    # Repair the links after all deletions, including those cleared by ON DELETE SET NULL.
+    conn.executemany("""
+        UPDATE photos
+        SET duplicate_of = NULLIF((
+            SELECT id FROM photos WHERE sha256 = ? ORDER BY embedded_at IS NULL, id LIMIT 1
+        ), id)
+        WHERE sha256 = ?
+        """, ((sha, sha) for sha in affected_hashes))
     return n
 
 
@@ -162,7 +240,7 @@ def counts(conn) -> dict:
     ).fetchone()
     with_metadata = conn.execute("SELECT COUNT(*) FROM google_metadata").fetchone()[0]
     return {"photos": row["total"], "embedded": row["embedded"], "pending": row["pending"] or 0,
-            "duplicates": row["duplicates"], "with_metadata": with_metadata}
+            "duplicates": row["duplicates"], "with_metadata": with_metadata, **library_repo.library_counts(conn)}
 
 
 def taken_range(conn) -> dict:
@@ -244,24 +322,35 @@ MAX_K = 4096  # sqlite-vec allows at most 4096 neighbours per KNN query
 
 def knn(conn, query: np.ndarray, k: int, exclude_id: Optional[int] = None) -> list[sqlite3.Row]:
     """Nearest photos to `query` by cosine distance (0 = identical, 2 = opposite).
-    Rows have id, path, taken_at, width, height, distance, similarity (= 1 - distance)."""
+    Rows have id, path, taken_at, width, height, distance, similarity (= 1 - distance), and favorite."""
     if k <= 0:
         return []
-    fetch = min(k + (1 if exclude_id is not None else 0), MAX_K)  # sqlite-vec refuses more
-    rows = conn.execute(
-        """
+    sql = f"""
         WITH hits AS (
             SELECT photo_id, distance FROM photo_vec
-            WHERE embedding MATCH ? AND k = ?
+            WHERE embedding MATCH ? AND k = min(? + ({{extra}}), ?)
         )
-        SELECT p.id, p.path, p.taken_at, p.width, p.height, h.distance, 1.0 - h.distance AS similarity
+        SELECT p.id, p.path, p.taken_at, p.width, p.height, h.distance, 1.0 - h.distance AS similarity,
+               {library_repo.FAVORITE} AS favorite
         FROM hits h JOIN photos p ON p.id = h.photo_id
+        WHERE {library_repo.VISIBLE}
         ORDER BY h.distance
-        """,
-        (to_blob(query), fetch),
-    ).fetchall()
-    if exclude_id is not None:
-        rows = [r for r in rows if r["id"] != exclude_id]
+        """
+    params = to_blob(query), min(k + (exclude_id is not None), MAX_K), MAX_K
+
+    def fetch(extra_sql):
+        return [row for row in conn.execute(sql.format(extra=extra_sql), params) if row["id"] != exclude_id]
+
+    # Start at the small sets instead of letting SQLite scan photos for either count.
+    rows = fetch("""
+        (SELECT count(*) FROM trash t CROSS JOIN photos p ON p.sha256 = t.sha256
+         WHERE p.embedded_at IS NOT NULL) +
+        (SELECT count(*) FROM photos INDEXED BY photos_duplicate_of
+         WHERE duplicate_of IS NOT NULL AND embedded_at IS NOT NULL)
+        """)
+    if len(rows) < k and params[1] < MAX_K:
+        # Legacy rows can have multiple originals for one hash without a duplicate_of link.
+        rows = fetch(f"SELECT count(*) FROM photos p WHERE p.embedded_at IS NOT NULL AND NOT ({library_repo.VISIBLE})")
     return rows[:k]
 
 
@@ -319,12 +408,12 @@ def write_label_scores(conn, photo_ids: Sequence[int], label_ids: Sequence[int],
 
 def photos_with_label(conn, name: str, min_score: float, limit: int) -> list[sqlite3.Row]:
     return conn.execute(
-        """
-        SELECT p.id, p.path, p.taken_at, pl.score
+        f"""
+        SELECT p.id, p.path, p.taken_at, pl.score, {library_repo.FAVORITE} AS favorite
         FROM photo_labels pl
         JOIN labels l ON l.id = pl.label_id
         JOIN photos p ON p.id = pl.photo_id
-        WHERE l.name = ? AND pl.score >= ?
+        WHERE l.name = ? AND pl.score >= ? AND {library_repo.NOT_TRASHED}
         ORDER BY pl.score DESC
         LIMIT ?
         """,
